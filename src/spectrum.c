@@ -1178,6 +1178,29 @@ static void osd_draw_text(uint32_t *px, const uint8_t *font, int x, int y,
     }
 }
 
+/* Crisp 10x9 retro CRT TV glyph (antennas + screen + side dials) for OSD footer */
+static void osd_draw_tv_icon(uint32_t *px, int x, int y, uint32_t color) {
+    static const uint16_t rows[9] = {
+        0x108, /* ..#....#.. */
+        0x090, /* ...#..#... */
+        0x1FE, /* .########. */
+        0x209, /* #......#.# */
+        0x20B, /* #......#.#  (dial 1) */
+        0x209, /* #......#.# */
+        0x20B, /* #......#.#  (dial 2) */
+        0x209, /* #......#.# */
+        0x1FE  /* .########. */
+    };
+    for (int ry = 0; ry < 9; ry++) {
+        uint16_t bits = rows[ry];
+        for (int rx = 0; rx < 10; rx++) {
+            if (bits & (0x200u >> rx)) {
+                osd_fill_rect(px, x + rx, y + ry, 1, 1, color);
+            }
+        }
+    }
+}
+
 static void zx_render_menu_osd(const zx_t *zx, const program_menu_t *menu, uint32_t *px) {
     const uint8_t *font = zx_get_rom_font(zx);
 
@@ -1309,9 +1332,11 @@ static void zx_render_menu_osd(const zx_t *zx, const program_menu_t *menu, uint3
     osd_draw_text(px, font, 24, foot_y + 9,
                   "UP/DOWN: Select     ENTER: Run Program / Open Folder     BKSP: Parent",
                   0xFFE6ECF5, 1, 73);
-    osd_draw_text(px, font, 24, foot_y + 24,
-                  "PGUP/PGDN: Page   F8: Keyboard   F10: TV Mode            F5/ESC: Close",
-                  0xFFB0BACB, 1, 73);
+    osd_draw_text(px, font, 24,  foot_y + 24, "PGUP/PGDN: Page",     0xFFB0BACB, 1, 20);
+    osd_draw_text(px, font, 160, foot_y + 24, "F8: Keyboard",        0xFFB0BACB, 1, 16);
+    osd_draw_tv_icon(px, 272, foot_y + 23, 0xFFE8B454);
+    osd_draw_text(px, font, 286, foot_y + 24, "F10: Full Screen/TV", 0xFFF2D08A, 1, 22);
+    osd_draw_text(px, font, 472, foot_y + 24, "F5/ESC: Close",       0xFFB0BACB, 1, 16);
 }
 
 static void zx_render_keyb_fallback_osd(const zx_t *zx, uint32_t *px) {
@@ -1322,25 +1347,31 @@ static void zx_render_keyb_fallback_osd(const zx_t *zx, uint32_t *px) {
     osd_draw_text(px, font, 24, 90,  "CAPS SHIFT     : Left Shift or Right Shift", 0xFFFFCA4B, 1, 70);
     osd_draw_text(px, font, 24, 120, "SYMBOL SHIFT   : Left Ctrl or Right Ctrl", 0xFFFF6E6E, 1, 70);
     osd_draw_text(px, font, 24, 150, "EXTENDED SHIFT : Shift + Ctrl (or Tab)", 0xFF6AE38B, 1, 70);
+    osd_draw_tv_icon(px, 24, 194, 0xFFE8B454);
+    osd_draw_text(px, font, 40, 195, "F10           : Toggle Full Screen / TV Mode", 0xFFF2D08A, 1, 68);
     osd_draw_text(px, font, 24, 430, "Press F8 or ESC to close", 0xFFB8C0D0, 1, 70);
 }
 
 typedef enum {
     CHROME_BTN_NONE  = 0,
     CHROME_BTN_MENU  = 1,
-    CHROME_BTN_POWER = 2
+    CHROME_BTN_POWER = 2,
+    CHROME_BTN_TV    = 3
 } chrome_btn_t;
 
 typedef struct {
     SDL_Rect     menu_rect;
     SDL_Rect     power_rect;
+    SDL_Rect     tv_rect;
     bool         floating;
     chrome_btn_t hovered;
     chrome_btn_t pressed;
     SDL_Texture *menu_tex;
     SDL_Texture *power_tex;
+    SDL_Texture *tv_tex;
     int          menu_key;
     int          power_key;
+    int          tv_key;
     SDL_Texture *tip_tex;
     int          tip_w;
     int          tip_h;
@@ -1644,9 +1675,39 @@ static float ui_sd_question_icon(float nx, float ny) {
     return d;
 }
 
+static float ui_sd_round_box(float px, float py, float cx, float cy,
+                             float bx, float by, float r) {
+    float qx = ui_fabsf(px - cx) - (bx - r);
+    float qy = ui_fabsf(py - cy) - (by - r);
+    float ox = (qx > 0.0f) ? qx : 0.0f;
+    float oy = (qy > 0.0f) ? qy : 0.0f;
+    float inside = (qx > qy) ? qx : qy;
+    if (inside > 0.0f) inside = 0.0f;
+    return ui_sqrtf(ox * ox + oy * oy) + inside - r;
+}
+
+/* Signed distance for vintage CRT TV icon (screen + side dials + rabbit-ear antennas) */
+static float ui_sd_tv_icon(float nx, float ny) {
+    const float hw = 0.056f;
+    float d_box  = ui_fabsf(ui_sd_round_box(nx, ny, 0.0f, 0.12f, 0.43f, 0.28f, 0.085f)) - hw;
+    float d_div  = ui_sd_segment(nx, ny, 0.19f, -0.14f, 0.19f, 0.38f) - (hw * 0.82f);
+    float d_dot1 = ui_sqrtf((nx - 0.305f) * (nx - 0.305f) + (ny - 0.02f) * (ny - 0.02f)) - 0.048f;
+    float d_dot2 = ui_sqrtf((nx - 0.305f) * (nx - 0.305f) + (ny - 0.18f) * (ny - 0.18f)) - 0.048f;
+    float d_ant1 = ui_sd_segment(nx, ny, -0.02f, -0.17f, -0.22f, -0.42f) - (hw * 0.85f);
+    float d_ant2 = ui_sd_segment(nx, ny,  0.02f, -0.17f,  0.22f, -0.42f) - (hw * 0.85f);
+
+    float d = d_box;
+    if (d_div  < d) d = d_div;
+    if (d_dot1 < d) d = d_dot1;
+    if (d_dot2 < d) d = d_dot2;
+    if (d_ant1 < d) d = d_ant1;
+    if (d_ant2 < d) d = d_ant2;
+    return d;
+}
+
 /*
  * State values:
- *   0 = rest, 1 = hovered, 2 = pressed, 3 = active (menu open), 4 = active + hovered
+ *   0 = rest, 1 = hovered, 2 = pressed, 3 = active (menu/TV on), 4 = active + hovered
  */
 static SDL_Texture *zx_build_chrome_button_tex(SDL_Renderer *ren, int size,
                                                chrome_btn_t kind, int state, bool floating) {
@@ -1687,6 +1748,44 @@ static SDL_Texture *zx_build_chrome_button_tex(SDL_Renderer *ren, int size,
             icon_r     = floating ? 216.0f : 168.0f;
             icon_g     = floating ? 202.0f : 152.0f;
             icon_b     = floating ? 194.0f : 144.0f;
+            icon_a     = floating ? 0.94f : 0.92f;
+        }
+    } else if (kind == CHROME_BTN_TV) {
+        if (state == 2) {
+            face_top_r = 62;  face_top_g = 43;  face_top_b = 18;  face_a = floating ? 0.94f : 1.0f;
+            face_bot_r = 46;  face_bot_g = 32;  face_bot_b = 14;
+            rim_r      = 244; rim_g      = 186; rim_b      = 88;  rim_a  = 0.96f;
+            icon_r     = 255; icon_g     = 248; icon_b     = 232; icon_a = 1.0f;
+        } else if (state == 4) {
+            face_top_r = 104; face_top_g = 70;  face_top_b = 28;  face_a = floating ? 0.96f : 1.0f;
+            face_bot_r = 76;  face_bot_g = 52;  face_bot_b = 20;
+            rim_r      = 250; rim_g      = 196; rim_b      = 98;  rim_a  = 1.0f;
+            icon_r     = 255; icon_g     = 250; icon_b     = 236; icon_a = 1.0f;
+        } else if (state == 3) {
+            face_top_r = 86;  face_top_g = 58;  face_top_b = 24;  face_a = floating ? 0.92f : 1.0f;
+            face_bot_r = 62;  face_bot_g = 42;  face_bot_b = 16;
+            rim_r      = 236; rim_g      = 174; rim_b      = 72;  rim_a  = 0.94f;
+            icon_r     = 255; icon_g     = 244; icon_b     = 222; icon_a = 1.0f;
+        } else if (state == 1) {
+            face_top_r = 62;  face_top_g = 53;  face_top_b = 39;  face_a = floating ? 0.92f : 1.0f;
+            face_bot_r = 46;  face_bot_g = 39;  face_bot_b = 29;
+            rim_r      = 236; rim_g      = 178; rim_b      = 86;  rim_a  = 0.90f;
+            icon_r     = 255; icon_g     = 244; icon_b     = 224; icon_a = 1.0f;
+        } else {
+            face_top_r = floating ? 26.0f : 41.0f;
+            face_top_g = floating ? 26.0f : 40.0f;
+            face_top_b = floating ? 28.0f : 37.0f;
+            face_bot_r = floating ? 18.0f : 33.0f;
+            face_bot_g = floating ? 18.0f : 32.0f;
+            face_bot_b = floating ? 20.0f : 29.0f;
+            face_a     = floating ? 0.82f : 1.0f;
+            rim_r      = floating ? 190.0f : 68.0f;
+            rim_g      = floating ? 186.0f : 66.0f;
+            rim_b      = floating ? 178.0f : 60.0f;
+            rim_a      = floating ? 0.36f : 1.0f;
+            icon_r     = floating ? 218.0f : 168.0f;
+            icon_g     = floating ? 208.0f : 158.0f;
+            icon_b     = floating ? 192.0f : 142.0f;
             icon_a     = floating ? 0.94f : 0.92f;
         }
     } else {
@@ -1765,9 +1864,14 @@ static SDL_Texture *zx_build_chrome_button_tex(SDL_Renderer *ren, int size,
                                 sa = out_a;
                             }
                         } else {
-                            float d_icon = (kind == CHROME_BTN_POWER)
-                                ? ui_sd_power_icon(nx, ny - press_dy)
-                                : ui_sd_question_icon(nx, ny - press_dy);
+                            float d_icon;
+                            if (kind == CHROME_BTN_POWER) {
+                                d_icon = ui_sd_power_icon(nx, ny - press_dy);
+                            } else if (kind == CHROME_BTN_TV) {
+                                d_icon = ui_sd_tv_icon(nx, ny - press_dy);
+                            } else {
+                                d_icon = ui_sd_question_icon(nx, ny - press_dy);
+                            }
                             if (d_icon <= 0.0f) {
                                 float out_a = icon_a + sa * (1.0f - icon_a);
                                 if (out_a > 1e-5f) {
@@ -1892,7 +1996,10 @@ static SDL_Texture *zx_build_tooltip_tex(SDL_Renderer *ren, const uint8_t *font,
 static void zx_compute_chrome_layout(int output_w, int output_h, zx_model_t model,
                                      bool tv_mode, int tv_w, int tv_h,
                                      zx_chrome_ui_t *chrome) {
-    if (tv_mode && tv_w > 0 && tv_h > 0) {
+    bool has_tv = (tv_w > 0 && tv_h > 0);
+    memset(&chrome->tv_rect, 0, sizeof(chrome->tv_rect));
+
+    if (tv_mode && has_tv) {
         zx_tv_layout_t tv = zx_compute_tv_layout(output_w, output_h, tv_w, tv_h,
                                                  zx_pixel_aspect(model));
         int right_margin = output_w - (tv.tv_dst.x + tv.tv_dst.w);
@@ -1917,6 +2024,11 @@ static void zx_compute_chrome_layout(int output_w, int output_h, zx_model_t mode
             chrome->menu_rect.y  = chrome->power_rect.y + btn_size + gap;
             chrome->menu_rect.w  = btn_size;
             chrome->menu_rect.h  = btn_size;
+
+            chrome->tv_rect.x    = cx - btn_size / 2;
+            chrome->tv_rect.y    = chrome->menu_rect.y + btn_size + gap;
+            chrome->tv_rect.w    = btn_size;
+            chrome->tv_rect.h    = btn_size;
         } else {
             /* Compact top-right floating cluster on narrow displays */
             int pad = 12;
@@ -1931,6 +2043,11 @@ static void zx_compute_chrome_layout(int output_w, int output_h, zx_model_t mode
             chrome->menu_rect.y  = pad;
             chrome->menu_rect.w  = btn_size;
             chrome->menu_rect.h  = btn_size;
+
+            chrome->tv_rect.x    = chrome->menu_rect.x - gap - btn_size;
+            chrome->tv_rect.y    = pad;
+            chrome->tv_rect.w    = btn_size;
+            chrome->tv_rect.h    = btn_size;
         }
         return;
     }
@@ -1965,6 +2082,13 @@ static void zx_compute_chrome_layout(int output_w, int output_h, zx_model_t mode
         chrome->menu_rect.y  = chrome->power_rect.y + btn_size + gap;
         chrome->menu_rect.w  = btn_size;
         chrome->menu_rect.h  = btn_size;
+
+        if (has_tv) {
+            chrome->tv_rect.x = cx - btn_size / 2;
+            chrome->tv_rect.y = chrome->menu_rect.y + btn_size + gap;
+            chrome->tv_rect.w = btn_size;
+            chrome->tv_rect.h = btn_size;
+        }
     } else {
         /* Responsive top-right floating cluster for narrow / 4:3 / 5:4 / portrait displays */
         int btn_size = (int)(output_h * 0.036f + 0.5f);
@@ -1983,10 +2107,18 @@ static void zx_compute_chrome_layout(int output_w, int output_h, zx_model_t mode
         chrome->menu_rect.y  = pad;
         chrome->menu_rect.w  = btn_size;
         chrome->menu_rect.h  = btn_size;
+
+        if (has_tv) {
+            chrome->tv_rect.x = chrome->menu_rect.x - gap - btn_size;
+            chrome->tv_rect.y = pad;
+            chrome->tv_rect.w = btn_size;
+            chrome->tv_rect.h = btn_size;
+        }
     }
 }
 
 static bool zx_point_in_circle_rect(int px, int py, SDL_Rect r) {
+    if (r.w <= 0 || r.h <= 0) return false;
     float cx = (float)r.x + (float)r.w * 0.5f;
     float cy = (float)r.y + (float)r.h * 0.5f;
     float rad = (float)r.w * 0.5f;
@@ -1998,6 +2130,7 @@ static bool zx_point_in_circle_rect(int px, int py, SDL_Rect r) {
 static chrome_btn_t zx_hit_test_chrome(const zx_chrome_ui_t *chrome, int px, int py) {
     if (zx_point_in_circle_rect(px, py, chrome->power_rect)) return CHROME_BTN_POWER;
     if (zx_point_in_circle_rect(px, py, chrome->menu_rect))  return CHROME_BTN_MENU;
+    if (zx_point_in_circle_rect(px, py, chrome->tv_rect))    return CHROME_BTN_TV;
     return CHROME_BTN_NONE;
 }
 
@@ -2014,6 +2147,7 @@ static void zx_chrome_update_cursor(zx_chrome_ui_t *chrome) {
 }
 
 static void zx_chrome_destroy(zx_chrome_ui_t *chrome) {
+    if (chrome->tv_tex)    { SDL_DestroyTexture(chrome->tv_tex);    chrome->tv_tex = NULL; }
     if (chrome->menu_tex)  { SDL_DestroyTexture(chrome->menu_tex);  chrome->menu_tex = NULL; }
     if (chrome->power_tex) { SDL_DestroyTexture(chrome->power_tex); chrome->power_tex = NULL; }
     if (chrome->tip_tex)   { SDL_DestroyTexture(chrome->tip_tex);   chrome->tip_tex = NULL; }
@@ -2043,6 +2177,15 @@ static void zx_render_chrome_controls(SDL_Renderer *ren, const zx_t *zx,
         menu_state = 1;
     }
 
+    int tv_state = 0;
+    if (chrome->pressed == CHROME_BTN_TV && chrome->hovered == CHROME_BTN_TV) {
+        tv_state = 2;
+    } else if (tv_mode) {
+        tv_state = (chrome->hovered == CHROME_BTN_TV) ? 4 : 3;
+    } else if (chrome->hovered == CHROME_BTN_TV) {
+        tv_state = 1;
+    }
+
     int pkey = (chrome->power_rect.w << 4) | (power_state << 1) | (chrome->floating ? 1 : 0);
     if (!chrome->power_tex || chrome->power_key != pkey) {
         if (chrome->power_tex) SDL_DestroyTexture(chrome->power_tex);
@@ -2059,14 +2202,30 @@ static void zx_render_chrome_controls(SDL_Renderer *ren, const zx_t *zx,
         chrome->menu_key = mkey;
     }
 
+    if (chrome->tv_rect.w > 0) {
+        int tvkey = (chrome->tv_rect.w << 4) | (tv_state << 1) | (chrome->floating ? 1 : 0);
+        if (!chrome->tv_tex || chrome->tv_key != tvkey) {
+            if (chrome->tv_tex) SDL_DestroyTexture(chrome->tv_tex);
+            chrome->tv_tex = zx_build_chrome_button_tex(
+                ren, chrome->tv_rect.w, CHROME_BTN_TV, tv_state, chrome->floating);
+            chrome->tv_key = tvkey;
+        }
+    }
+
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
     if (chrome->power_tex) SDL_RenderCopy(ren, chrome->power_tex, NULL, &chrome->power_rect);
     if (chrome->menu_tex)  SDL_RenderCopy(ren, chrome->menu_tex,  NULL, &chrome->menu_rect);
+    if (chrome->tv_rect.w > 0 && chrome->tv_tex) {
+        SDL_RenderCopy(ren, chrome->tv_tex, NULL, &chrome->tv_rect);
+    }
 
     /* Subtle hover tooltip with Sinclair ROM typography */
     if (chrome->hovered != CHROME_BTN_NONE) {
         int tip_scale = (output_h >= 1400) ? 2 : 1;
-        int tkey = ((int)chrome->hovered << 8) | ((ui_mode == UI_MENU_F5 ? 1 : 0) << 4) | tip_scale;
+        int tkey = ((int)chrome->hovered << 8)
+                 | ((ui_mode == UI_MENU_F5 ? 1 : 0) << 5)
+                 | ((tv_mode ? 1 : 0) << 4)
+                 | tip_scale;
         if (!chrome->tip_tex || chrome->tip_key != tkey) {
             if (chrome->tip_tex) SDL_DestroyTexture(chrome->tip_tex);
             const char *label;
@@ -2074,6 +2233,9 @@ static void zx_render_chrome_controls(SDL_Renderer *ren, const zx_t *zx,
             if (chrome->hovered == CHROME_BTN_POWER) {
                 label = "POWER OFF (F12)";
                 border_col = 0xE8B84A44;
+            } else if (chrome->hovered == CHROME_BTN_TV) {
+                label = tv_mode ? "FULL SCREEN (F10)" : "TV MODE (F10)";
+                border_col = 0xE8E0A048;
             } else if (ui_mode == UI_MENU_F5) {
                 label = "CLOSE MENU (F5)";
                 border_col = 0xE84BA3E3;
@@ -2088,13 +2250,16 @@ static void zx_render_chrome_controls(SDL_Renderer *ren, const zx_t *zx,
         }
 
         if (chrome->tip_tex && chrome->tip_w > 0 && chrome->tip_h > 0) {
-            SDL_Rect anchor = (chrome->hovered == CHROME_BTN_POWER)
-                ? chrome->power_rect : chrome->menu_rect;
+            SDL_Rect anchor;
+            if (chrome->hovered == CHROME_BTN_POWER)      anchor = chrome->power_rect;
+            else if (chrome->hovered == CHROME_BTN_TV)    anchor = chrome->tv_rect;
+            else                                          anchor = chrome->menu_rect;
+
             int tx = anchor.x - chrome->tip_w - 10;
             int ty = anchor.y + (anchor.h - chrome->tip_h) / 2;
             bool horizontal = (chrome->power_rect.y == chrome->menu_rect.y);
-            if (horizontal && chrome->hovered == CHROME_BTN_POWER) {
-                /* In horizontal floating layout, show tooltip neatly below the button */
+            if (horizontal) {
+                /* In horizontal floating layout, show tooltip neatly below the hovered button */
                 tx = anchor.x + anchor.w - chrome->tip_w;
                 ty = anchor.y + anchor.h + 8;
             }
@@ -2545,7 +2710,6 @@ int main(int argc, char **argv) {
     memset(&chrome, 0, sizeof(chrome));
     chrome.cursor_arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
     chrome.cursor_hand  = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND);
-    zx_compute_chrome_layout(output_w, output_h, zx.model, false, 0, 0, &chrome);
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
@@ -2557,6 +2721,7 @@ int main(int argc, char **argv) {
     SDL_Texture *kb_tex = load_keyboard_texture(ren, base_dir, &kb_w, &kb_h);
     int tv_w = 0, tv_h = 0;
     SDL_Texture *tv_tex = load_tv_texture(ren, base_dir, &tv_w, &tv_h);
+    zx_compute_chrome_layout(output_w, output_h, zx.model, false, tv_w, tv_h, &chrome);
     if (sdl_base) {
         SDL_free(sdl_base);
         sdl_base = NULL;
@@ -2755,6 +2920,12 @@ int main(int argc, char **argv) {
                             running = false;
                         } else if (hit == CHROME_BTN_MENU) {
                             zx_toggle_f5_menu(&zx, &menu, audio_dev, &ui_mode, &osd_dirty);
+                        } else if (hit == CHROME_BTN_TV) {
+                            if (tv_tex && tv_w > 0 && tv_h > 0) {
+                                tv_mode = !tv_mode;
+                                zx_compute_chrome_layout(output_w, output_h, zx.model,
+                                                         tv_mode, tv_w, tv_h, &chrome);
+                            }
                         }
                     }
                     chrome.pressed = CHROME_BTN_NONE;

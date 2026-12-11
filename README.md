@@ -49,7 +49,7 @@ Place the official 48K and 128K ROM images in the `roms/` directory:
 ## Controls
 - **F5** *(or click **`?`** on the TV frame)*: Open the **Select Program** menu (browse folders and run `.TAP`, `.SNA`, or `.Z80` programs immediately)
 - **F8**: Toggle the **ZX Spectrum 128K Keyboard Reference** overlay (with `CAPS Shift`, `SYMBOL Shift`, and `Extended Shift` key guide)
-- **F10**: Toggle between **Normal** display mode and **TV** mode (vintage Grundig CRT television with proportional PAL pixels and borders)
+- **F10** *(or click the **TV** icon on the frame)*: Toggle between **Full Screen** and **TV** mode (vintage Grundig CRT television with proportional PAL pixels and borders)
 - **F11**: Hardware Reset
 - **F12** *(or click **`⏻`** on the TV frame)*: Quit the emulator
 - **Left/Right Shift**: `CAPS SHIFT`
